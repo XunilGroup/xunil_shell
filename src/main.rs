@@ -1,0 +1,193 @@
+#![no_std]
+#![no_main]
+
+use core::{fmt::Write, sync::atomic::AtomicUsize};
+use xunil::{
+    graphics::framebuffer::WindowFrameBuffer,
+    io::{
+        file::{SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell},
+        input::{KEY_ENTER, KeyboardEvent, input_read},
+        window::request_window,
+    },
+    syscall::{EXECVE, syscall1},
+};
+
+extern crate alloc;
+
+use alloc::{
+    ffi::CString,
+    string::{String, ToString},
+    vec::Vec,
+};
+
+pub mod console;
+
+use alloc::vec;
+
+use crate::console::{ConsoleWriter, init_console, with_console};
+
+#[macro_export]
+macro_rules! print {
+    ($($arg:tt)*) => {
+        $crate::_print(core::format_args!($($arg)*))
+    };
+}
+
+#[macro_export]
+macro_rules! println {
+    () => {
+        $crate::_print(core::format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        $crate::_print(core::format_args!("{}\n", core::format_args!($($arg)*)))
+    };
+}
+
+#[doc(hidden)]
+pub fn _print(args: core::fmt::Arguments) {
+    with_console(|mut console| {
+        let mut writer = ConsoleWriter {
+            console: &mut console,
+            fb_width: FB_WIDTH.load(core::sync::atomic::Ordering::Relaxed),
+            fb_height: FB_HEIGHT.load(core::sync::atomic::Ordering::Relaxed),
+        };
+        let _ = writer.write_fmt(args);
+    });
+}
+
+pub static FB_WIDTH: AtomicUsize = AtomicUsize::new(0);
+pub static FB_HEIGHT: AtomicUsize = AtomicUsize::new(0);
+
+fn run_command(input: &String) -> i32 {
+    let argument_vec: Vec<&str> = input.split_ascii_whitespace().collect();
+    if let Some((command, args)) = argument_vec.split_first() {
+        println!("");
+        if command == &"echo" {
+            println!("{}", args.join(" "));
+        } else if command == &"read" {
+            if args.is_empty() {
+                println!("usage: read <file>");
+                return -1;
+            }
+
+            let file = fopen(
+                CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
+                b"r\0".as_ptr() as *const i8,
+            );
+
+            if file.is_null() {
+                println!("fopen failed");
+                return -1;
+            }
+
+            fseek(file, 0, SEEK_END);
+            let size = ftell(file);
+            if size < 0 {
+                println!("ftell failed");
+                return -1;
+            }
+            fseek(file, 0, SEEK_SET);
+
+            let size = size as usize;
+            let mut buf = vec![0u8; size];
+
+            let items = fread(buf.as_mut_ptr(), size, 1, file);
+            if items == 0 {
+                println!("fread failed/empty");
+                return -1;
+            }
+
+            let text = core::str::from_utf8(&buf[..size]).unwrap_or("<non-utf8>");
+            println!("{}", text);
+
+            fclose(file);
+        } else if command == &"run" {
+            unsafe {
+                let _ = syscall1(
+                    EXECVE,
+                    CString::new(args[0]).unwrap_or_default().as_ptr() as *const u8 as isize,
+                )
+                .to_string()
+                .as_str();
+            };
+        } else {
+            println!("{}: Command not found", input);
+            return -1;
+        }
+
+        return 0;
+    } else {
+        println!("{}: Syntax Error", input);
+        return -1;
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
+    let mut kbd_events: [KeyboardEvent; 16] = [KeyboardEvent::default(); 16];
+    let mut command = String::new();
+
+    let window = unsafe { request_window(320, 240) };
+    let mut window_fb = WindowFrameBuffer::from_window(&window);
+    FB_WIDTH.store(
+        window_fb.width.clone(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    FB_HEIGHT.store(
+        window_fb.height.clone(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+
+    init_console();
+
+    loop {
+        print!("> ");
+
+        loop {
+            with_console(|console| console.render(&mut window_fb));
+            if kbd_events.len() != 16 {
+                // make sure we dont cause memory overwrite errors because the buffer isnt 16 KeyboardEvents long
+                kbd_events = [KeyboardEvent::default(); 16];
+            }
+
+            let n = input_read(kbd_events.as_mut_ptr(), 16);
+
+            if n <= 0 {
+                continue;
+            }
+
+            let mut should_return = false;
+
+            for i in 0..(n as usize) {
+                let event = kbd_events[i];
+
+                if event.state != 0 {
+                    continue;
+                }
+
+                if event.key == KEY_ENTER as u16 {
+                    run_command(&command);
+                    should_return = true;
+                    break;
+                }
+
+                if event.unicode != 0 {
+                    command.push(event.unicode as u8 as char);
+                    print!("{}", event.unicode as u8 as char);
+
+                    if command.len() >= 256 {
+                        run_command(&command);
+                        should_return = true;
+                        break;
+                    }
+                }
+            }
+
+            if should_return {
+                command.clear();
+                println!("");
+                break;
+            }
+        }
+    }
+}
