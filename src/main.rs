@@ -6,8 +6,9 @@ use xunil::{
     graphics::framebuffer::WindowFrameBuffer,
     io::{
         file::{SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell},
-        input::{KEY_ENTER, KeyboardEvent, input_read},
-        window::request_window,
+        input::{KEY_ENTER, KeyboardEvent, kbd_read},
+        time::sleep_ms,
+        window::request_window_rust,
     },
     syscall::{EXECVE, syscall1},
 };
@@ -127,7 +128,7 @@ extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     let mut kbd_events: [KeyboardEvent; 16] = [KeyboardEvent::default(); 16];
     let mut command = String::new();
 
-    let window = unsafe { request_window(320, 240) };
+    let window = unsafe { request_window_rust(320, 240, "Shell".to_string()) };
     let mut window_fb = WindowFrameBuffer::from_window(&window);
     FB_WIDTH.store(
         window_fb.width.clone(),
@@ -144,13 +145,15 @@ extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
         print!("> ");
 
         loop {
+            unsafe { sleep_ms(1000 / 90) };
+
             with_console(|console| console.render(&mut window_fb));
             if kbd_events.len() != 16 {
                 // make sure we dont cause memory overwrite errors because the buffer isnt 16 KeyboardEvents long
                 kbd_events = [KeyboardEvent::default(); 16];
             }
 
-            let n = input_read(kbd_events.as_mut_ptr(), 16);
+            let n = unsafe { kbd_read(kbd_events.as_mut_ptr(), 16) };
 
             if n <= 0 {
                 continue;
