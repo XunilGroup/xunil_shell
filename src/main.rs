@@ -5,7 +5,7 @@ use core::{fmt::Write, sync::atomic::AtomicUsize};
 use xunil::{
     graphics::framebuffer::WindowFrameBuffer,
     io::{
-        file::{SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell},
+        file::{SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite},
         input::{KEY_ENTER, KeyboardEvent, kbd_read},
         time::sleep_ms,
         window::request_window_rust,
@@ -90,6 +90,13 @@ fn run_command(input: &String) -> i32 {
             fseek(file, 0, SEEK_SET);
 
             let size = size as usize;
+
+            if size == 0 {
+                println!("(empty file)");
+                fclose(file);
+                return 0;
+            }
+
             let mut buf = vec![0u8; size];
 
             let items = fread(buf.as_mut_ptr(), size, 1, file);
@@ -111,6 +118,31 @@ fn run_command(input: &String) -> i32 {
                 .to_string()
                 .as_str();
             };
+        } else if command == &"write" {
+            if args.is_empty() {
+                println!("usage: write <file> <content> (DOESNT WORK!)");
+                return -1;
+            }
+
+            let file = fopen(
+                CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
+                b"w\0".as_ptr() as *const i8,
+            );
+
+            if file.is_null() {
+                println!("fopen failed");
+                return -1;
+            }
+
+            let c_string = CString::new(args[1]).unwrap_or_default();
+
+            fwrite(c_string.as_ptr() as *mut u8, 1, args[1].len(), file);
+
+            fclose(file);
+        } else if command == &"help" {
+            println!(
+                "run <file> - Runs an ELF from VFS (currently doomgeneric, shell, badapple)\nread <file> - reads file content (try testfile)\nwrite <file> <content> - writes content to file (DOESNT WORK!)\nhelp - shows this help message"
+            )
         } else {
             println!("{}: Command not found", input);
             return -1;
