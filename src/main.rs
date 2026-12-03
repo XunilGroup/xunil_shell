@@ -1,22 +1,25 @@
 #![no_std]
 #![no_main]
 
-use core::{fmt::Write, sync::atomic::AtomicUsize};
+use core::{fmt::Write, str::from_utf8, sync::atomic::AtomicUsize};
 use xunil::{
     graphics::framebuffer::WindowFrameBuffer,
     io::{
-        file::{SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite},
+        file::{
+            DirEntry, SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite, getdents64,
+        },
         input::{KEY_ENTER, KeyboardEvent, kbd_read},
         time::sleep_ms,
         window::request_window_rust,
     },
-    syscall::{EXECVE, syscall1},
+    syscall::{XUNIL_EXECVE, syscall1},
 };
 
 extern crate alloc;
 
 use alloc::{
     ffi::CString,
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -63,89 +66,130 @@ fn run_command(input: &String) -> i32 {
     let argument_vec: Vec<&str> = input.split_ascii_whitespace().collect();
     if let Some((command, args)) = argument_vec.split_first() {
         println!("");
-        if command == &"echo" {
-            println!("{}", args.join(" "));
-        } else if command == &"read" {
-            if args.is_empty() {
-                println!("usage: read <file>");
-                return -1;
+        match command {
+            &"echo" => {
+                println!("{}", args.join(" "));
             }
+            &"read" => {
+                if args.is_empty() {
+                    println!("usage: read <file>");
+                    return -1;
+                }
 
-            let file = fopen(
-                CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
-                b"r\0".as_ptr() as *const i8,
-            );
+                let file = fopen(
+                    CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
+                    b"r\0".as_ptr() as *const i8,
+                );
 
-            if file.is_null() {
-                println!("fopen failed");
-                return -1;
-            }
+                if file.is_null() {
+                    println!("fopen failed");
+                    return -1;
+                }
 
-            fseek(file, 0, SEEK_END);
-            let size = ftell(file);
-            if size < 0 {
-                println!("ftell failed");
-                return -1;
-            }
-            fseek(file, 0, SEEK_SET);
+                fseek(file, 0, SEEK_END);
+                let size = ftell(file);
+                if size < 0 {
+                    println!("ftell failed");
+                    return -1;
+                }
+                fseek(file, 0, SEEK_SET);
 
-            let size = size as usize;
+                let size = size as usize;
 
-            if size == 0 {
-                println!("(empty file)");
+                if size == 0 {
+                    println!("(empty file)");
+                    fclose(file);
+                    return 0;
+                }
+
+                let mut buf = vec![0u8; size];
+
+                let items = fread(buf.as_mut_ptr(), size, 1, file);
+                if items == 0 {
+                    println!("fread failed/empty");
+                    return -1;
+                }
+
+                let text = core::str::from_utf8(&buf[..size]).unwrap_or("<non-utf8>");
+                println!("{}", text);
+
                 fclose(file);
-                return 0;
             }
-
-            let mut buf = vec![0u8; size];
-
-            let items = fread(buf.as_mut_ptr(), size, 1, file);
-            if items == 0 {
-                println!("fread failed/empty");
-                return -1;
+            &"run" => {
+                unsafe {
+                    let _ = syscall1(
+                        XUNIL_EXECVE,
+                        CString::new(args[0]).unwrap_or_default().as_ptr() as *const u8 as isize,
+                    )
+                    .to_string()
+                    .as_str();
+                };
             }
+            &"write" => {
+                if args.is_empty() {
+                    println!("usage: write <file> <content> (DOESNT WORK!)");
+                    return -1;
+                }
 
-            let text = core::str::from_utf8(&buf[..size]).unwrap_or("<non-utf8>");
-            println!("{}", text);
+                let file = fopen(
+                    CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
+                    b"w\0".as_ptr() as *const i8,
+                );
 
-            fclose(file);
-        } else if command == &"run" {
-            unsafe {
-                let _ = syscall1(
-                    EXECVE,
-                    CString::new(args[0]).unwrap_or_default().as_ptr() as *const u8 as isize,
+                if file.is_null() {
+                    println!("fopen failed");
+                    return -1;
+                }
+
+                let c_string = CString::new(args[1]).unwrap_or_default();
+
+                fwrite(c_string.as_ptr() as *mut u8, 1, args[1].len(), file);
+
+                fclose(file);
+            }
+            &"ls" => {
+                let mut directory = "/";
+
+                if !args.is_empty() {
+                    directory = args[0];
+                }
+
+                let mut dir_entries = Vec::<DirEntry>::with_capacity(255);
+                let dir_entries_count = getdents64(
+                    CString::new(directory).unwrap_or_default().as_ptr() as *const i8,
+                    dir_entries.as_mut_ptr() as *mut i8,
+                );
+
+                if dir_entries_count < 1 {
+                    println!("getdents64 failed");
+                    return -1;
+                }
+
+                unsafe {
+                    dir_entries.set_len(dir_entries_count as usize);
+                }
+
+                let mut out = String::new();
+
+                for dir_entry in dir_entries.iter() {
+                    if let Some(name) =
+                        from_utf8(&dir_entry.name[0..dir_entry.name_len as usize]).ok()
+                    {
+                        out.push_str(format!("{} ", name).as_str());
+                    }
+                }
+
+                println!("{}", out);
+            }
+            &"help" => {
+                println!(
+                    "run <file> - Runs an ELF from VFS (currently doomgeneric, shell, badapple)\nread <file> - reads file content (try testfile)\nwrite <file> <content> - writes content to file (DOESNT WORK!)\nhelp - shows this help message"
                 )
-                .to_string()
-                .as_str();
-            };
-        } else if command == &"write" {
-            if args.is_empty() {
-                println!("usage: write <file> <content> (DOESNT WORK!)");
+            }
+            _ => {
+                println!("{}: Command not found", input);
                 return -1;
             }
-
-            let file = fopen(
-                CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
-                b"w\0".as_ptr() as *const i8,
-            );
-
-            if file.is_null() {
-                println!("fopen failed");
-                return -1;
-            }
-
-            let c_string = CString::new(args[1]).unwrap_or_default();
-
-            fwrite(c_string.as_ptr() as *mut u8, 1, args[1].len(), file);
-
-            fclose(file);
-        } else if command == &"help" {
-            println!(
-                "run <file> - Runs an ELF from VFS (currently doomgeneric, shell, badapple)\nread <file> - reads file content (try testfile)\nwrite <file> <content> - writes content to file (DOESNT WORK!)\nhelp - shows this help message"
-            )
-        } else {
-            println!("{}: Command not found", input);
-            return -1;
         }
 
         return 0;
