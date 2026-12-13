@@ -183,7 +183,7 @@ fn run_command(input: &String) -> i32 {
             }
             &"help" => {
                 println!(
-                    "run <file> - Runs an ELF from VFS (currently doomgeneric, shell, badapple)\nread <file> - reads file content (try testfile)\nwrite <file> <content> - writes content to file (DOESNT WORK!)\nhelp - shows this help message"
+                    "run <file> - Runs an ELF from VFS (currently doomgeneric, shell, badapple)\nread <file> - reads file content\nwrite <file> <content> - writes content to file\nls - lists the current or the given directory\nhelp - shows this help message"
                 )
             }
             _ => {
