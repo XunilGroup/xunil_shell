@@ -6,7 +6,8 @@ use xunil::{
     graphics::framebuffer::WindowFrameBuffer,
     io::{
         file::{
-            DirEntry, SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite, getdents64,
+            DirEntry, OpenFlags, SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite,
+            getdents64,
         },
         input::{KEY_ENTER, KeyboardEvent, kbd_read},
         time::sleep_ms,
@@ -78,7 +79,7 @@ fn run_command(input: &String) -> i32 {
 
                 let file = fopen(
                     CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
-                    b"r\0".as_ptr() as *const i8,
+                    0,
                 );
 
                 if file.is_null() {
@@ -133,7 +134,7 @@ fn run_command(input: &String) -> i32 {
 
                 let file = fopen(
                     CString::new(args[0]).unwrap_or_default().as_ptr() as *const i8,
-                    b"w\0".as_ptr() as *const i8,
+                    (OpenFlags::O_WRONLY | OpenFlags::O_CREAT | OpenFlags::O_TRUNC).bits(),
                 );
 
                 if file.is_null() {
