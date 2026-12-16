@@ -6,8 +6,8 @@ use xunil::{
     graphics::framebuffer::WindowFrameBuffer,
     io::{
         file::{
-            DirEntry, OpenFlags, SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite,
-            getdents64,
+            DirEnt, OpenFlags, SEEK_END, SEEK_SET, fclose, fopen, fread, fseek, ftell, fwrite,
+            getdents64, iter_dirents,
         },
         input::{KEY_ENTER, KeyboardEvent, kbd_read},
         time::sleep_ms,
@@ -155,7 +155,7 @@ fn run_command(input: &String) -> i32 {
                     directory = args[0];
                 }
 
-                let mut dir_entries = Vec::<DirEntry>::with_capacity(255);
+                let mut dir_entries = Vec::<u8>::with_capacity(255 * size_of::<DirEnt>());
                 let fd = fopen(
                     CString::new(directory).unwrap_or_default().as_ptr() as *const i8,
                     0,
@@ -163,7 +163,7 @@ fn run_command(input: &String) -> i32 {
                 let dir_entries_count = getdents64(
                     fd as i64,
                     dir_entries.as_mut_ptr() as *mut i8,
-                    (255 * size_of::<DirEntry>()) as u64,
+                    dir_entries.capacity() as u64,
                 );
 
                 fclose(fd);
@@ -179,12 +179,8 @@ fn run_command(input: &String) -> i32 {
 
                 let mut out = String::new();
 
-                for dir_entry in dir_entries.iter() {
-                    if let Some(name) =
-                        from_utf8(&dir_entry.name[0..dir_entry.name_len as usize]).ok()
-                    {
-                        out.push_str(format!("{} ", name).as_str());
-                    }
+                for (_, name) in iter_dirents(&dir_entries) {
+                    out.push_str(format!("{} ", name).as_str());
                 }
 
                 println!("{}", out);
