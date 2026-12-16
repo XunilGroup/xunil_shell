@@ -156,10 +156,17 @@ fn run_command(input: &String) -> i32 {
                 }
 
                 let mut dir_entries = Vec::<DirEntry>::with_capacity(255);
-                let dir_entries_count = getdents64(
+                let fd = fopen(
                     CString::new(directory).unwrap_or_default().as_ptr() as *const i8,
-                    dir_entries.as_mut_ptr() as *mut i8,
+                    0,
                 );
+                let dir_entries_count = getdents64(
+                    fd as i64,
+                    dir_entries.as_mut_ptr() as *mut i8,
+                    (255 * size_of::<DirEntry>()) as u64,
+                );
+
+                fclose(fd);
 
                 if dir_entries_count < 1 {
                     println!("getdents64 failed");
