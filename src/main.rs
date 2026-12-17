@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use core::{fmt::Write, str::from_utf8, sync::atomic::AtomicUsize};
+use core::{fmt::Write, sync::atomic::AtomicUsize};
 use xunil::{
     graphics::framebuffer::WindowFrameBuffer,
     io::{
