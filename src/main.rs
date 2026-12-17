@@ -160,8 +160,14 @@ fn run_command(input: &String) -> i32 {
                     CString::new(directory).unwrap_or_default().as_ptr() as *const i8,
                     0,
                 );
+
+                if fd.is_null() {
+                    println!("fopen failed");
+                    return -1;
+                }
+
                 let dir_entries_count = getdents64(
-                    fd as i64,
+                    unsafe { (*fd).fd },
                     dir_entries.as_mut_ptr() as *mut i8,
                     dir_entries.capacity() as u64,
                 );
